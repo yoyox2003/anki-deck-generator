@@ -1,0 +1,6 @@
+simplemma
+wordfreq
+beautifulsoup4
+genanki
+requests
+wiktionaryparser
