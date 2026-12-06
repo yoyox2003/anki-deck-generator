@@ -1,6 +1,7 @@
 from copy import copy
 import re
 from urllib.parse import urljoin
+import time
 
 import requests
 from bs4 import BeautifulSoup
@@ -22,6 +23,7 @@ def translate_words(words, lang):
   language = LANGUAGES.get(lang, lang.title())
   words = list(words)
   results = {}
+  print("Getting your words...")
   with requests.Session() as session:
     session.headers["User-Agent"] = "AnkiDeckGenerator/1.0 (Python Wiktionary lookup)"
     for word in dict.fromkeys(words):
@@ -36,14 +38,44 @@ def translate_words(words, lang):
 
 
 def _lookup(session, word, language):
-  response = session.get(
-    f"{WIKTIONARY}/w/api.php",
-    params={"action": "parse", "page": word, "prop": "text",
-            "redirects": 1, "format": "json", "formatversion": 2},
-    timeout=10,
-  )
-  response.raise_for_status()
+  max_attempts = 3
+
+  for attempt in range(max_attempts):
+    try:
+        response = session.get(
+          f"{WIKTIONARY}/w/api.php",
+          params={"action": "parse", "page": word, "prop": "text",
+                  "redirects": 1, "format": "json", "formatversion": 2},
+          timeout=10,
+        )
+
+        if response.status_code != 429:
+          response.raise_for_status()
+          break
+    except requests.exceptions.Timeout:
+      if attempt == max_attempts - 1:
+        print(f"Timed out looking up {word}. Skipping it.")
+        return word, None, None, None, None, []
+
+      wait_seconds = 2 ** attempt
+      print(f"Timed out looking up {word}, Retrying in {wait_seconds} seconds...")
+      time.sleep(wait_seconds)
+      continue
+
+    if attempt == max_attempts - 1:
+      response.raise_for_status()
+
+    retry_after = response.headers.get("Retry-After", "5")
+    try:
+      wait_seconds = max(0,int(retry_after))
+    except ValueError:
+      wait_seconds = 5
+
+    print(f"Wiktionary is busy. Retrying in {wait_seconds} seconds...")
+    time.sleep(wait_seconds)
+
   data = response.json()
+
   if "error" in data:
     if data["error"]["code"] == "missingtitle":
       return word, None, None, None, None, []
@@ -118,7 +150,7 @@ def _read_meanings(item, meanings, pos, headword, etymology, language):
     child.decompose()
   for child in gloss.select(".reference"):
     child.decompose()
-  text = gloss.get_text(strip=False).strip()
+  text = short_meaning(gloss.get_text(strip=False))
   if text:
     example, translation = _example(item, language)
     meanings.append((" ".join(text.split()), example, translation, pos, headword, etymology))
@@ -126,6 +158,28 @@ def _read_meanings(item, meanings, pos, headword, etymology, language):
   for sublist in item.find_all("ol", recursive=False):
     for child in sublist.find_all("li", recursive=False):
       _read_meanings(child, meanings, pos, headword, etymology, language)
+
+
+def short_meaning(text):
+  """Keep short translations, excluding grammar notes and usage descriptions."""
+  if not text:
+    return None
+  # Repeat to remove nested notes such as "(subject (nominative) pronoun)".
+  while re.search(r"\([^()]*\)|\[[^\[\]]*\]", text):
+    text = re.sub(r"\([^()]*\)|\[[^\[\]]*\]", "", text)
+  text = " ".join(text.replace("\u200e", "").split()).strip(" ,;:.")
+  if re.match(r"^(?:nominative|accusative|dative|genitive).*\barticle,\s*", text, re.I):
+    text = text.rsplit(",", 1)[-1].strip()
+  if re.match(
+    r"^(?:used\b|forms\b|links\b|as a\b|an intensifier\b|"
+    r"(?:inflection|contraction|plural|singular|genitive|dative|nominative|accusative) of\b)",
+    text, re.I,
+  ):
+    return None
+  # Long definitions cannot reliably be turned into English words by truncation.
+  translations = [part.strip() for part in re.split(r"[;,]", text)]
+  translations = [part for part in translations if part and len(part.split()) <= 4 and ":" not in part]
+  return "; ".join(translations) or None
 
 
 def _example(item, language):

@@ -2,6 +2,7 @@ from wordfreq import top_n_list
 from simplemma import lemmatize
 from requests import RequestException
 from dictionary import translate_words
+from deck_generator import generate_deck
 
 while True:
   lang = input("Which language do you want to learn? (English, German, French, Arabic, Spanish)\n")
@@ -37,6 +38,7 @@ words = top_n_list(langCode,word_count)
 lem_words = lemmatize_words(words, langCode)
 
 try:
-  print(translate_words(lem_words, langCode))
+  translated_words = translate_words(lem_words, langCode)
+  generate_deck(translated_words, langCode, word_count)
 except RequestException as error:
   raise SystemExit(f"Could not load Wiktionary entries: {error}") from None
