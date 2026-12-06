@@ -1,1 +1,16 @@
 .venv/
+/outputs/
+
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+
+# Local environment settings
+.env
+.env.*
+!.env.example
+
+# Test and coverage output
+.pytest_cache/
+.coverage
+htmlcov/
